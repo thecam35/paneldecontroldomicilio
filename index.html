@@ -14,7 +14,8 @@
         .stats { display: flex; gap: 1rem; flex-wrap: wrap; }
         .stat { background: #1E2F47; padding: 0.5rem 1rem; border-radius: 2rem; }
         .btn { background: #FF8C42; border: none; padding: 0.5rem 1rem; border-radius: 2rem; cursor: pointer; font-weight: bold; }
-        .table-container { overflow-x: auto; background: #0F1A2C; border-radius: 1rem; }
+        .btn:hover { background: #E6732E; }
+        .table-container { overflow-x: auto; background: #0F1A2C; border-radius: 1rem; max-height: 70vh; overflow-y: auto; }
         table { width: 100%; border-collapse: collapse; min-width: 1300px; }
         th, td { padding: 0.6rem 0.5rem; text-align: left; border-bottom: 1px solid #1E3A5F; font-size: 0.75rem; vertical-align: top; }
         th { background: #1A2D44; color: #FF8C42; position: sticky; top: 0; font-weight: bold; }
@@ -23,6 +24,9 @@
         .footer { margin-top: 1rem; text-align: center; font-size: 0.7rem; color: #4A627A; }
         .badge-si { background: #2E7D32; padding: 0.2rem 0.5rem; border-radius: 20px; display: inline-block; font-size: 0.7rem; }
         .badge-no { background: #8B0000; padding: 0.2rem 0.5rem; border-radius: 20px; display: inline-block; font-size: 0.7rem; }
+        .debug-info { background: #1A2D44; padding: 0.5rem 1rem; border-radius: 0.5rem; margin-bottom: 1rem; font-size: 0.7rem; font-family: monospace; }
+        .error { color: #FF8888; }
+        .success { color: #88FF88; }
     </style>
 </head>
 <body>
@@ -34,8 +38,15 @@
             <div class="stat">🔥 Usarían app: <span id="apoyoCount">0</span></div>
             <div class="stat">💰 Envío hasta $2k: <span id="envioBajoCount">0</span></div>
             <button class="btn" id="refreshBtn">🔄 Refrescar</button>
+            <button class="btn" id="debugBtn">🐛 Ver Debug</button>
         </div>
     </div>
+    
+    <div id="debugPanel" class="debug-info" style="display: none;">
+        <strong>🔍 Información de depuración:</strong><br>
+        <span id="debugStatus">Conectando a Firebase...</span>
+    </div>
+    
     <div class="table-container">
         <table id="tablaRespuestas">
             <thead>
@@ -75,15 +86,61 @@
         messagingSenderId: "784433015964",
         appId: "1:784433015964:web:422aec8af5e2da65891159"
     };
-    firebase.initializeApp(firebaseConfig);
+    
+    // Inicializar Firebase
+    let app;
+    try {
+        app = firebase.initializeApp(firebaseConfig);
+        console.log("✅ Firebase inicializado correctamente");
+    } catch (error) {
+        console.error("❌ Error al inicializar Firebase:", error);
+        document.getElementById('debugStatus').innerHTML = '<span class="error">❌ Error al inicializar Firebase: ' + error.message + '</span>';
+    }
+    
     const db = firebase.database();
     const ref = db.ref('encuestas_tu_domiciliario');
-
+    
+    let respuestasCache = [];
+    
+    function actualizarDebug(mensaje, esError = false) {
+        const debugStatus = document.getElementById('debugStatus');
+        if (esError) {
+            debugStatus.innerHTML += '<br><span class="error">❌ ' + mensaje + '</span>';
+        } else {
+            debugStatus.innerHTML = '<span class="success">✅ ' + mensaje + '</span><br>' + debugStatus.innerHTML;
+        }
+        console.log(mensaje);
+    }
+    
     function cargar() {
-        ref.orderByChild('timestamp').once('value').then(snap => {
+        actualizarDebug("Cargando respuestas desde Firebase...");
+        
+        // Usar once() para obtener todos los datos
+        ref.once('value').then(snap => {
             const respuestas = [];
-            snap.forEach(child => respuestas.push({ id: child.key, ...child.val() }));
-            respuestas.sort((a,b) => (b.timestamp||0) - (a.timestamp||0));
+            const rawData = snap.val();
+            
+            actualizarDebug(`Se encontraron ${snap.numChildren()} nodos en la base de datos`);
+            
+            if (rawData) {
+                Object.keys(rawData).forEach(key => {
+                    respuestas.push({ 
+                        id: key, 
+                        ...rawData[key],
+                        // Asegurar que timestamp existe
+                        timestamp: rawData[key].timestamp || 0
+                    });
+                });
+            }
+            
+            // Ordenar por timestamp descendente
+            respuestas.sort((a,b) => (b.timestamp || 0) - (a.timestamp || 0));
+            respuestasCache = respuestas;
+            
+            actualizarDebug(`Total de respuestas procesadas: ${respuestas.length}`);
+            
+            // Mostrar en consola para debug
+            console.log("Respuestas completas:", respuestas);
             
             // Estadísticas
             const total = respuestas.length;
@@ -96,7 +153,7 @@
             
             const tbody = document.getElementById('tbodyRespuestas');
             if(respuestas.length === 0) {
-                tbody.innerHTML = '<tr><td colspan="13" class="empty">📭 No hay respuestas aún</td></tr>';
+                tbody.innerHTML = '<tr><td colspan="13" class="empty">📭 No hay respuestas aún. Comparte la encuesta.</td></tr>';
                 return;
             }
             
@@ -106,8 +163,10 @@
                 let servicios = r.servicios_deseados;
                 if (Array.isArray(servicios)) {
                     servicios = servicios.join(', ');
-                } else if (servicios) {
+                } else if (servicios && typeof servicios === 'string') {
                     servicios = servicios;
+                } else if (servicios && typeof servicios === 'object') {
+                    servicios = Object.values(servicios).join(', ');
                 } else {
                     servicios = '—';
                 }
@@ -121,9 +180,12 @@
                     appClass = 'badge-no';
                 }
                 
+                // Fecha formateada
+                let fecha = r.fecha || (r.timestamp ? new Date(r.timestamp).toLocaleString('es-CO') : '—');
+                
                 html += `<tr>
                     <td>${i+1}</td>
-                    <td style="font-size:0.7rem">${r.fecha || '—'}</td>
+                    <td style="font-size:0.7rem">${fecha}</td>
                     <td><span class="${appClass}">${appText}</span></td>
                     <td>${r.mandados_frecuencia || '—'}</td>
                     <td>${r.frecuencia_domicilios || '—'}</td>
@@ -138,19 +200,48 @@
                 </tr>`;
             });
             tbody.innerHTML = html;
+            actualizarDebug(`✅ Tabla actualizada con ${respuestas.length} respuestas`);
+            
         }).catch(error => {
-            console.error("Error cargando:", error);
-            document.getElementById('tbodyRespuestas').innerHTML = '<tr><td colspan="13" class="empty">❌ Error conectando a Firebase</td></tr>';
+            console.error("Error detallado:", error);
+            actualizarDebug(`ERROR: ${error.message}`, true);
+            document.getElementById('tbodyRespuestas').innerHTML = `<tr><td colspan="13" class="empty">❌ Error conectando a Firebase: ${error.message}<br><br>Verifica las reglas de seguridad en Firebase Console → Realtime Database → Reglas: deberían ser { "rules": { ".read": true, ".write": true } }</td></tr>`;
         });
     }
-
-    document.getElementById('refreshBtn').onclick = cargar;
+    
+    // Función para forzar carga y ver datos crudos
+    function verDatosCrudos() {
+        ref.once('value').then(snap => {
+            const rawData = snap.val();
+            console.log("DATOS CRUDOS DE FIREBASE:", JSON.stringify(rawData, null, 2));
+            alert("Revisa la consola del navegador (F12) para ver los datos crudos de Firebase");
+            actualizarDebug(`Datos crudos: ${Object.keys(rawData || {}).length} registros encontrados`);
+        });
+    }
+    
+    // Toggle debug panel
+    document.getElementById('debugBtn').onclick = () => {
+        const panel = document.getElementById('debugPanel');
+        panel.style.display = panel.style.display === 'none' ? 'block' : 'none';
+        if (panel.style.display === 'block') {
+            actualizarDebug("Panel de depuración activado");
+        }
+    };
+    
+    document.getElementById('refreshBtn').onclick = () => {
+        cargar();
+        verDatosCrudos();
+    };
     
     // Cargar al inicio
     cargar();
+    verDatosCrudos();
     
     // Escuchar cambios en tiempo real
-    ref.on('value', () => cargar());
+    ref.on('value', () => {
+        console.log("Cambio detectado en Firebase, recargando...");
+        cargar();
+    });
 </script>
 </body>
 </html>
