@@ -8,18 +8,21 @@
     <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-database-compat.js"></script>
     <style>
         * { margin: 0; padding: 0; box-sizing: border-box; }
-        body { background: #0A1A2F; font-family: monospace; padding: 2rem; color: #E0E0E0; }
-        .container { max-width: 1400px; margin: 0 auto; }
-        .header { background: #003366; padding: 1rem 2rem; border-radius: 1rem; margin-bottom: 1rem; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 1rem; }
-        .stats { display: flex; gap: 1rem; }
+        body { background: #0A1A2F; font-family: 'Segoe UI', monospace; padding: 1rem; color: #E0E0E0; }
+        .container { max-width: 100%; margin: 0 auto; }
+        .header { background: #003366; padding: 1rem 1.5rem; border-radius: 1rem; margin-bottom: 1rem; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 1rem; }
+        .stats { display: flex; gap: 1rem; flex-wrap: wrap; }
         .stat { background: #1E2F47; padding: 0.5rem 1rem; border-radius: 2rem; }
         .btn { background: #FF8C42; border: none; padding: 0.5rem 1rem; border-radius: 2rem; cursor: pointer; font-weight: bold; }
-        table { width: 100%; border-collapse: collapse; background: #0F1A2C; border-radius: 1rem; overflow: hidden; }
-        th, td { padding: 0.75rem; text-align: left; border-bottom: 1px solid #1E3A5F; font-size: 0.8rem; }
-        th { background: #1A2D44; color: #FF8C42; }
+        .table-container { overflow-x: auto; background: #0F1A2C; border-radius: 1rem; }
+        table { width: 100%; border-collapse: collapse; min-width: 1300px; }
+        th, td { padding: 0.6rem 0.5rem; text-align: left; border-bottom: 1px solid #1E3A5F; font-size: 0.75rem; vertical-align: top; }
+        th { background: #1A2D44; color: #FF8C42; position: sticky; top: 0; font-weight: bold; }
         tr:hover { background: #132237; }
         .empty { text-align: center; padding: 2rem; color: #6A7B8C; }
         .footer { margin-top: 1rem; text-align: center; font-size: 0.7rem; color: #4A627A; }
+        .badge-si { background: #2E7D32; padding: 0.2rem 0.5rem; border-radius: 20px; display: inline-block; font-size: 0.7rem; }
+        .badge-no { background: #8B0000; padding: 0.2rem 0.5rem; border-radius: 20px; display: inline-block; font-size: 0.7rem; }
     </style>
 </head>
 <body>
@@ -29,21 +32,36 @@
         <div class="stats">
             <div class="stat">📦 Total: <span id="totalCount">0</span></div>
             <div class="stat">🔥 Usarían app: <span id="apoyoCount">0</span></div>
+            <div class="stat">💰 Envío hasta $2k: <span id="envioBajoCount">0</span></div>
             <button class="btn" id="refreshBtn">🔄 Refrescar</button>
         </div>
     </div>
-    <div style="overflow-x: auto;">
+    <div class="table-container">
         <table id="tablaRespuestas">
             <thead>
-                <tr><th>#</th><th>📅 Fecha</th><th>📱 ¿Usaría app?</th><th>📌 Mandados</th><th>🍽️ Domicilios</th><th>💰 Pago</th><th>📍 Barrio</th><th>💡 Sugerencia</th></tr>
+                <tr>
+                    <th>#</th>
+                    <th>📅 Fecha</th>
+                    <th>📱 ¿Usaría app?</th>
+                    <th>📌 Mandados</th>
+                    <th>🍽️ Domicilios</th>
+                    <th>🛍️ Servicios</th>
+                    <th>💰 Pago</th>
+                    <th>🚚 Costo envío</th>
+                    <th>⚠️ Dificultad</th>
+                    <th>📍 Rastreo GPS</th>
+                    <th>📲 Intención descarga</th>
+                    <th>📍 Barrio</th>
+                    <th>💡 Sugerencia</th>
+                </tr>
             </thead>
             <tbody id="tbodyRespuestas">
-                <tr><td colspan="8" class="empty">Cargando respuestas...</td></tr>
+                <tr><td colspan="13" class="empty">Cargando respuestas......</td></tr>
             </tbody>
         </table>
     </div>
     <div class="footer">
-        🔥 Datos en tiempo real desde Firebase | Las respuestas llegan automáticamente
+        🔥 Datos en tiempo real desde Firebase | Se actualiza automáticamente
     </div>
 </div>
 
@@ -66,31 +84,63 @@
             const respuestas = [];
             snap.forEach(child => respuestas.push({ id: child.key, ...child.val() }));
             respuestas.sort((a,b) => (b.timestamp||0) - (a.timestamp||0));
-            document.getElementById('totalCount').innerText = respuestas.length;
+            
+            // Estadísticas
+            const total = respuestas.length;
             const apoyan = respuestas.filter(r => r.usaria_app === "Sí, definitivamente" || r.usaria_app === "Probablemente sí").length;
+            const envioBajo = respuestas.filter(r => r.costo_envio === "Hasta $2,000 COP").length;
+            
+            document.getElementById('totalCount').innerText = total;
             document.getElementById('apoyoCount').innerText = apoyan;
+            document.getElementById('envioBajoCount').innerText = envioBajo;
+            
             const tbody = document.getElementById('tbodyRespuestas');
             if(respuestas.length === 0) {
-                tbody.innerHTML = '<tr><td colspan="8" class="empty">📭 No hay respuestas aún</td></tr>';
+                tbody.innerHTML = '<tr><td colspan="13" class="empty">📭 No hay respuestas aún</td></tr>';
                 return;
             }
+            
             let html = '';
             respuestas.forEach((r, i) => {
+                // Formatear servicios (array a string)
+                let servicios = r.servicios_deseados;
+                if (Array.isArray(servicios)) {
+                    servicios = servicios.join(', ');
+                } else if (servicios) {
+                    servicios = servicios;
+                } else {
+                    servicios = '—';
+                }
+                
+                // Clase para la app
+                let appClass = '';
+                let appText = r.usaria_app || '—';
+                if (appText.includes('Sí') || appText.includes('Probablemente sí')) {
+                    appClass = 'badge-si';
+                } else if (appText.includes('No')) {
+                    appClass = 'badge-no';
+                }
+                
                 html += `<tr>
                     <td>${i+1}</td>
                     <td style="font-size:0.7rem">${r.fecha || '—'}</td>
-                    <td>${r.usaria_app || '—'}</td>
+                    <td><span class="${appClass}">${appText}</span></td>
                     <td>${r.mandados_frecuencia || '—'}</td>
                     <td>${r.frecuencia_domicilios || '—'}</td>
+                    <td style="max-width:180px; word-break:break-word">${servicios}</td>
                     <td>${r.metodo_pago || '—'}</td>
+                    <td>${r.costo_envio || '—'}</td>
+                    <td>${r.dificultad_principal || '—'}</td>
+                    <td>${r.importancia_rastreo || '—'}</td>
+                    <td>${r.intencion_descarga || '—'}</td>
                     <td>${r.barrio || '—'}</td>
-                    <td style="max-width:200px; word-break:break-word">${(r.sugerencias || '—').substring(0,60)}</td>
+                    <td style="max-width:200px; word-break:break-word">${(r.sugerencias || '—').substring(0,80)}</td>
                 </tr>`;
             });
             tbody.innerHTML = html;
         }).catch(error => {
             console.error("Error cargando:", error);
-            document.getElementById('tbodyRespuestas').innerHTML = '<tr><td colspan="8" class="empty">❌ Error conectando a Firebase</td></tr>';
+            document.getElementById('tbodyRespuestas').innerHTML = '<tr><td colspan="13" class="empty">❌ Error conectando a Firebase</td></tr>';
         });
     }
 
@@ -99,7 +149,7 @@
     // Cargar al inicio
     cargar();
     
-    // Escuchar cambios en tiempo real (se actualiza solo cuando alguien envía)
+    // Escuchar cambios en tiempo real
     ref.on('value', () => cargar());
 </script>
 </body>
